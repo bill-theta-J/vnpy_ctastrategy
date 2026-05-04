@@ -1,10 +1,12 @@
 from abc import ABC, abstractmethod
 from copy import copy
+from math import ceil
 from typing import Any, cast
 from collections.abc import Callable
 
 from vnpy.trader.constant import Interval, Direction, Offset
 from vnpy.trader.object import BarData, TickData, OrderData, TradeData
+from vnpy.trader.utility import ArrayManager, BarGenerator
 
 from .base import StopOrder, EngineType
 
@@ -289,7 +291,7 @@ class CtaTemplate(ABC):
         interval: Interval = Interval.MINUTE,
         callback: Callable | None = None,
         use_database: bool = False
-    ) -> None:
+    ) -> list[BarData]:
         """
         Load historical bar data for initializing strategy.
         """
@@ -306,6 +308,90 @@ class CtaTemplate(ABC):
 
         for bar in bars:
             callback(bar)
+
+        return bars
+
+    def get_inited_arraymanager(
+        self,
+        size: int,
+        interval: Interval = Interval.MINUTE,
+        window: int = 1,
+        array_manager: ArrayManager | None = None,
+        callback: Callable[[BarData], None] | None = None,
+        use_database: bool = False,
+        strict: bool = True,
+    ) -> ArrayManager:
+        """
+        Load historical bars and return an initialized ArrayManager.
+        """
+        if size <= 0:
+            raise ValueError("size must be greater than 0")
+        if window <= 0:
+            raise ValueError("window must be greater than 0")
+
+        owns_array_manager: bool = array_manager is None
+        if owns_array_manager:
+            array_manager = ArrayManager(size=size)
+
+        days: int = self._calculate_init_days(size, interval, window)
+
+        if window == 1:
+            def update_array_manager(bar: BarData) -> None:
+                array_manager.update_bar(bar)
+        else:
+            def on_base_bar(bar: BarData) -> None:
+                return
+
+            generator: BarGenerator = BarGenerator(
+                on_base_bar,
+                window=window,
+                on_window_bar=array_manager.update_bar,
+                interval=interval,
+            )
+
+            def update_array_manager(bar: BarData) -> None:
+                generator.update_bar(bar)
+
+        if callback and owns_array_manager:
+            def init_callback(bar: BarData) -> None:
+                callback(bar)
+                update_array_manager(bar)
+        elif callback:
+            init_callback = callback
+        else:
+            init_callback = update_array_manager
+
+        bars: list[BarData] = self.load_bar(days, interval, init_callback, use_database)
+
+        if not array_manager.inited:
+            msg: str = (
+                "ArrayManager initialization failed: "
+                f"vt_symbol={self.vt_symbol}, size={size}, interval={interval.value}, "
+                f"window={window}, bars={len(bars)}, days={days}"
+            )
+            if strict:
+                raise RuntimeError(msg)
+            self.write_log(msg)
+
+        return array_manager
+
+    @staticmethod
+    def _calculate_init_days(size: int, interval: Interval, window: int) -> int:
+        """
+        Estimate days needed for initializing an ArrayManager, plus one day buffer.
+        """
+        interval_seconds: dict[Interval, int] = {
+            Interval.MINUTE: 60,
+            Interval.HOUR: 60 * 60,
+            Interval.DAILY: 24 * 60 * 60,
+            Interval.WEEKLY: 7 * 24 * 60 * 60,
+        }
+
+        seconds: int | None = interval_seconds.get(interval)
+        if seconds is None:
+            raise ValueError(f"Unsupported bar interval for ArrayManager initialization: {interval}")
+
+        return max(1, ceil(size * window * seconds / (24 * 60 * 60)) + 1)
 
     def load_tick(self, days: int) -> None:
         """
