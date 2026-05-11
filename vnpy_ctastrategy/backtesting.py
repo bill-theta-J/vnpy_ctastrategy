@@ -62,7 +62,7 @@ class BacktestingEngine:
         self.pricetick: float = 0
         self.capital: int = 1_000_000
         self.risk_free: float = 0
-        self.annual_days: int = 240
+        self.annual_days: int = 365
         self.half_life: int = 120
         self.mode: BacktestingMode = BacktestingMode.BAR
 
@@ -124,7 +124,7 @@ class BacktestingEngine:
         end: datetime | None = None,
         mode: BacktestingMode = BacktestingMode.BAR,
         risk_free: float = 0,
-        annual_days: int = 240,
+        annual_days: int = 365,
         half_life: int = 120
     ) -> None:
         """"""
